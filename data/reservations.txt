@@ -1,1 +1,1 @@
-
+# seatNumber|customerName|category|price
