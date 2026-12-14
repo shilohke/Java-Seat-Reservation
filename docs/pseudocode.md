@@ -1,4 +1,4 @@
-# Pseudocode – Theater Seat Reservation System
+# Pseudocode – Seat Reservation System
 
 ## 1. Initialize All 30 Seats
 
