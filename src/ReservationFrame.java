@@ -3,14 +3,21 @@ import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.GridLayout;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
 import javax.swing.SwingConstants;
 
 public class ReservationFrame extends JFrame {
@@ -27,6 +34,9 @@ public class ReservationFrame extends JFrame {
     private final Map<String, Seat> seatLookup = new HashMap<>();
 
     private final JButton[][] seatButtons = new JButton[ROWS][SEATS_PER_ROW];
+    private final JTextField seatField = new JTextField(8);
+    private final JTextField searchField = new JTextField(12);
+    private final JTextArea summaryArea = new JTextArea(8, 22);
 
     public ReservationFrame() {
         super("Theater Seat Reservation System");
@@ -37,6 +47,7 @@ public class ReservationFrame extends JFrame {
         setLayout(new BorderLayout(10, 10));
         add(buildScreenLabel(), BorderLayout.NORTH);
         add(buildSeatPanel(), BorderLayout.CENTER);
+        add(buildControlPanel(), BorderLayout.EAST);
         add(buildLegendPanel(), BorderLayout.SOUTH);
 
         refreshDisplay();
@@ -85,6 +96,57 @@ public class ReservationFrame extends JFrame {
         return seatLookup.get(seatNumber.trim().toUpperCase());
     }
 
+    private List<Seat> getAllSeats() {
+        List<Seat> all = new ArrayList<>();
+        for (int row = 0; row < ROWS; row++) {
+            for (int col = 0; col < SEATS_PER_ROW; col++) {
+                all.add(seats[row][col]);
+            }
+        }
+        return all;
+    }
+
+    private List<Seat> searchSeats(String query) {
+        List<Seat> matches = new ArrayList<>();
+        String q = query.trim().toLowerCase();
+        for (Seat seat : getAllSeats()) {
+            boolean numberMatch = seat.getSeatNumber().toLowerCase().equals(q);
+            boolean nameMatch = seat.isReserved() && seat.getCustomerName().toLowerCase().contains(q);
+            if (numberMatch || nameMatch) {
+                matches.add(seat);
+            }
+        }
+        return matches;
+    }
+
+    private String buildSummaryText() {
+        int total = 0, reserved = 0, premium = 0, standard = 0, economy = 0;
+        double revenue = 0;
+
+        for (Seat seat : getAllSeats()) {
+            total++;
+            if (seat.isReserved()) {
+                reserved++;
+                revenue += seat.getPrice();
+                if (seat.getCategory().equals("Premium")) {
+                    premium++;
+                } else if (seat.getCategory().equals("Standard")) {
+                    standard++;
+                } else {
+                    economy++;
+                }
+            }
+        }
+
+        return "Total seats:        " + total + "\n"
+                + "Reserved seats:     " + reserved + "\n"
+                + "Available seats:    " + (total - reserved) + "\n"
+                + String.format("Total revenue:      $%.2f%n", revenue)
+                + "Premium reserved:   " + premium + "\n"
+                + "Standard reserved:  " + standard + "\n"
+                + "Economy reserved:   " + economy;
+    }
+
     private JLabel buildScreenLabel() {
         JLabel screen = new JLabel("S C R E E N", SwingConstants.CENTER);
         screen.setOpaque(true);
@@ -114,6 +176,45 @@ public class ReservationFrame extends JFrame {
         return panel;
     }
 
+    private JPanel buildControlPanel() {
+        JPanel panel = new JPanel();
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        panel.setBorder(BorderFactory.createEmptyBorder(10, 5, 10, 10));
+
+        panel.add(new JLabel("Seat number (e.g. 2C):"));
+        panel.add(seatField);
+
+        JButton reserveButton = new JButton("Reserve Seat");
+        reserveButton.addActionListener(e -> handleReserve());
+        JButton cancelButton = new JButton("Cancel Reservation");
+        cancelButton.addActionListener(e -> handleCancel());
+        panel.add(Box.createVerticalStrut(6));
+        panel.add(reserveButton);
+        panel.add(Box.createVerticalStrut(4));
+        panel.add(cancelButton);
+
+        panel.add(Box.createVerticalStrut(18));
+        panel.add(new JLabel("Search (seat # or name):"));
+        panel.add(searchField);
+        JButton searchButton = new JButton("Search");
+        searchButton.addActionListener(e -> handleSearch());
+        searchField.addActionListener(e -> handleSearch());
+        panel.add(Box.createVerticalStrut(6));
+        panel.add(searchButton);
+
+        panel.add(Box.createVerticalStrut(18));
+        panel.add(new JLabel("Reservation Summary:"));
+        summaryArea.setEditable(false);
+        summaryArea.setFont(new Font("Monospaced", Font.PLAIN, 12));
+        panel.add(new JScrollPane(summaryArea));
+        JButton summaryButton = new JButton("Show Summary Window");
+        summaryButton.addActionListener(e -> showSummaryDialog());
+        panel.add(Box.createVerticalStrut(6));
+        panel.add(summaryButton);
+
+        return panel;
+    }
+
     private JPanel buildLegendPanel() {
         JPanel legend = new JPanel();
         JLabel available = new JLabel("  Available  ", SwingConstants.CENTER);
@@ -134,6 +235,7 @@ public class ReservationFrame extends JFrame {
                 updateSeatButton(seatButtons[row][col], seats[row][col]);
             }
         }
+        summaryArea.setText(buildSummaryText());
     }
 
     private void updateSeatButton(JButton button, Seat seat) {
@@ -150,7 +252,106 @@ public class ReservationFrame extends JFrame {
     }
 
     private void handleSeatClick(Seat seat) {
+        seatField.setText(seat.getSeatNumber());
         JOptionPane.showMessageDialog(this, seat.getDetails(),
                 "Seat " + seat.getSeatNumber(), JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private void handleReserve() {
+        String seatNumber = seatField.getText().trim();
+
+        Seat seat = findSeat(seatNumber);
+        if (seat == null) {
+            showError("Seat '" + seatNumber + "' does not exist.\nValid seats are 1A through 5F.");
+            return;
+        }
+        if (seat.isReserved()) {
+            showError("Seat " + seat.getSeatNumber() + " is already reserved by "
+                    + seat.getCustomerName() + ".");
+            return;
+        }
+
+        String prompt = String.format("Seat %s - %s - $%.2f%nEnter customer name:",
+                seat.getSeatNumber(), seat.getCategory(), seat.getPrice());
+        String name = JOptionPane.showInputDialog(this, prompt, "Reserve Seat",
+                JOptionPane.QUESTION_MESSAGE);
+        if (name == null) {
+            return;
+        }
+
+        try {
+            seat.reserve(name);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            showError(e.getMessage());
+            return;
+        }
+
+        refreshDisplay();
+        JOptionPane.showMessageDialog(this, "Reserved!\n\n" + seat.getDetails(),
+                "Reservation Confirmed", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private void handleCancel() {
+        String seatNumber = seatField.getText().trim();
+
+        Seat seat = findSeat(seatNumber);
+        if (seat == null) {
+            showError("Seat '" + seatNumber + "' does not exist.\nValid seats are 1A through 5F.");
+            return;
+        }
+        if (!seat.isReserved()) {
+            showError("Seat " + seat.getSeatNumber() + " is not reserved, so there is nothing to cancel.");
+            return;
+        }
+
+        int choice = JOptionPane.showConfirmDialog(this,
+                "Cancel the reservation for " + seat.getCustomerName()
+                        + " in seat " + seat.getSeatNumber() + "?",
+                "Confirm Cancellation", JOptionPane.YES_NO_OPTION);
+        if (choice != JOptionPane.YES_OPTION) {
+            return;
+        }
+
+        seat.cancel();
+        refreshDisplay();
+        JOptionPane.showMessageDialog(this, "Reservation for seat "
+                + seat.getSeatNumber() + " was canceled.");
+    }
+
+    private void handleSearch() {
+        String query = searchField.getText().trim();
+        if (query.isEmpty()) {
+            showError("Enter a seat number or customer name to search for.");
+            return;
+        }
+
+        List<Seat> results = searchSeats(query);
+        if (results.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "No seat or reservation matches \"" + query + "\".",
+                    "No Results", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
+        StringBuilder text = new StringBuilder();
+        for (Seat seat : results) {
+            text.append(seat.getDetails()).append("\n\n");
+        }
+        JTextArea area = new JTextArea(text.toString().trim());
+        area.setEditable(false);
+        area.setFont(new Font("Monospaced", Font.PLAIN, 12));
+        JScrollPane scroll = new JScrollPane(area);
+        scroll.setPreferredSize(new Dimension(300, 220));
+        JOptionPane.showMessageDialog(this, scroll,
+                results.size() + " result(s) for \"" + query + "\"",
+                JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private void showSummaryDialog() {
+        JOptionPane.showMessageDialog(this, buildSummaryText(),
+                "Reservation Summary", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private void showError(String message) {
+        JOptionPane.showMessageDialog(this, message, "Error", JOptionPane.ERROR_MESSAGE);
     }
 }
