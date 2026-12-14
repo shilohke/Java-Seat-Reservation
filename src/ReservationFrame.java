@@ -3,9 +3,17 @@ import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.GridLayout;
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -26,6 +34,7 @@ public class ReservationFrame extends JFrame {
 
     private static final int ROWS = 5;
     private static final int SEATS_PER_ROW = 6;
+    private static final String DATA_FILE = "data/reservations.txt";
 
     private static final Color AVAILABLE_COLOR = new Color(120, 200, 120);
     private static final Color RESERVED_COLOR = new Color(220, 90, 90);
@@ -50,6 +59,7 @@ public class ReservationFrame extends JFrame {
         add(buildControlPanel(), BorderLayout.EAST);
         add(buildLegendPanel(), BorderLayout.SOUTH);
 
+        loadSavedReservations();
         refreshDisplay();
 
         pack();
@@ -287,6 +297,7 @@ public class ReservationFrame extends JFrame {
         }
 
         refreshDisplay();
+        saveReservations();
         JOptionPane.showMessageDialog(this, "Reserved!\n\n" + seat.getDetails(),
                 "Reservation Confirmed", JOptionPane.INFORMATION_MESSAGE);
     }
@@ -314,6 +325,7 @@ public class ReservationFrame extends JFrame {
 
         seat.cancel();
         refreshDisplay();
+        saveReservations();
         JOptionPane.showMessageDialog(this, "Reservation for seat "
                 + seat.getSeatNumber() + " was canceled.");
     }
@@ -353,5 +365,119 @@ public class ReservationFrame extends JFrame {
 
     private void showError(String message) {
         JOptionPane.showMessageDialog(this, message, "Error", JOptionPane.ERROR_MESSAGE);
+    }
+
+    private void loadSavedReservations() {
+        try {
+            List<String> warnings = readReservationFile();
+            if (!warnings.isEmpty()) {
+                StringBuilder message = new StringBuilder(
+                        "Some reservation records could not be loaded and were skipped:\n\n");
+                for (String warning : warnings) {
+                    message.append("  - ").append(warning).append("\n");
+                }
+                JOptionPane.showMessageDialog(this, message.toString(),
+                        "Data Warning", JOptionPane.WARNING_MESSAGE);
+            }
+        } catch (IOException e) {
+            for (Seat seat : getAllSeats()) {
+                if (seat.isReserved()) {
+                    seat.cancel();
+                }
+            }
+            showError("Could not read " + DATA_FILE + ":\n" + e.getMessage()
+                    + "\n\nStarting with all seats available.");
+        }
+    }
+
+    private List<String> readReservationFile() throws IOException {
+        List<String> warnings = new ArrayList<>();
+        Path path = Paths.get(DATA_FILE);
+
+        if (!Files.exists(path)) {
+            return warnings;
+        }
+
+        try (BufferedReader reader = Files.newBufferedReader(path)) {
+            String line;
+            int lineNumber = 0;
+            while ((line = reader.readLine()) != null) {
+                lineNumber++;
+                line = line.trim();
+                if (line.isEmpty() || line.startsWith("#")) {
+                    continue;
+                }
+                try {
+                    applyRecord(line);
+                } catch (IllegalArgumentException | IllegalStateException e) {
+                    warnings.add("Line " + lineNumber + " skipped: " + e.getMessage());
+                }
+            }
+        }
+        return warnings;
+    }
+
+    private void applyRecord(String line) {
+        String[] parts = line.split("\\|", -1);
+        if (parts.length != 4) {
+            throw new IllegalArgumentException("expected 4 fields but found " + parts.length
+                    + " (\"" + line + "\")");
+        }
+
+        String seatNumber = parts[0].trim();
+        String customer = parts[1].trim();
+        String category = parts[2].trim();
+        String priceText = parts[3].trim();
+
+        Seat seat = findSeat(seatNumber);
+        if (seat == null) {
+            throw new IllegalArgumentException("unknown seat '" + seatNumber + "'");
+        }
+
+        double price;
+        try {
+            price = Double.parseDouble(priceText);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("invalid price '" + priceText + "' for seat " + seatNumber);
+        }
+
+        if (!seat.getCategory().equals(category)) {
+            throw new IllegalArgumentException("category '" + category + "' does not match seat "
+                    + seatNumber + " (" + seat.getCategory() + ")");
+        }
+        if (Math.abs(seat.getPrice() - price) > 0.001) {
+            throw new IllegalArgumentException("price " + priceText + " does not match seat "
+                    + seatNumber + " (" + String.format(Locale.US, "%.2f", seat.getPrice()) + ")");
+        }
+
+        seat.reserve(customer);
+    }
+
+    private void saveReservations() {
+        try {
+            Path path = Paths.get(DATA_FILE);
+            Path parent = path.toAbsolutePath().getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+
+            Path temp = Paths.get(DATA_FILE + ".tmp");
+            try (BufferedWriter writer = Files.newBufferedWriter(temp)) {
+                writer.write("# seatNumber|customerName|category|price");
+                writer.newLine();
+                for (Seat seat : getAllSeats()) {
+                    if (seat.isReserved()) {
+                        writer.write(String.format(Locale.US, "%s|%s|%s|%.2f",
+                                seat.getSeatNumber(), seat.getCustomerName(),
+                                seat.getCategory(), seat.getPrice()));
+                        writer.newLine();
+                    }
+                }
+            }
+            Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            showError("Your change was made, but could not be saved to " + DATA_FILE
+                    + ":\n" + e.getMessage());
+        }
     }
 }
